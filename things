@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# cli for things 3 on macos — read via sqlite, write via url scheme
+
+THINGS_DB="$HOME/Library/Group Containers/JLMPQHK86H.com.culturedcode.ThingsMac/ThingsData-EFNMT/Things Database.thingsdatabase/main.sqlite"
+
+urlencode() {
+  python3 -c "import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read().rstrip('\n'), safe=''))" <<< "$1"
+}
+
+# query things db (read-only)
+db() {
+  sqlite3 -readonly -separator '	' "$THINGS_DB" "$1"
+}
+
+usage() {
+  cat <<'EOF'
+things - CLI for Things 3 on macOS
+
+usage:
+  things add "title" [options]       add a todo (defaults to today)
+  things ls [list] [options]         list todos (default: today)
+  things projects                    list open projects
+  things areas                       list areas
+  things tags                        list tags
+  things quick                       open things quick entry
+  things show [list]                 open a list in things
+
+lists: today, inbox, upcoming, anytime, someday, logbook
+
+add options:
+  -n, --notes TEXT         notes / description
+  -w, --when VALUE         today (default), tomorrow, evening, someday, or YYYY-MM-DD
+  -d, --deadline DATE      due date (YYYY-MM-DD)
+  -t, --tags TAG1,TAG2     comma-separated tags
+  -l, --list NAME          project or area name
+  -H, --heading NAME       heading within a project
+  -c, --checklist "a\nb"   newline-separated checklist items
+  -r, --reveal             reveal the item in things after creating
+  -q, --quick-entry        show in quick entry dialog instead of adding directly
+
+ls options:
+  -p, --project NAME       filter by project
+  -t, --tag NAME           filter by tag
+  -j, --json               output as json
+
+examples:
+  things add "buy milk"
+  things ls                          # today's tasks
+  things ls inbox
+  things ls someday -t work
+  things ls -j | jq '.[].title'     # pipe to jq
+  things projects
+EOF
+}
+
+# --- read commands ---
+
+cmd_ls() {
+  local list="today" project="" tag="" json="false"
+
+  # first positional arg is the list name if it doesn't start with -
+  if [[ $# -gt 0 && ! "$1" =~ ^- ]]; then
+    list="$1"
+    shift
+  fi
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -p|--project) project="$2"; shift 2 ;;
+      -t|--tag)     tag="$2"; shift 2 ;;
+      -j|--json)    json="true"; shift ;;
+      *)
+        echo "error: unknown option: $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  local where="t.trashed=0 AND t.status=0 AND t.type=0"
+
+  case "$list" in
+    today)    where+=" AND t.start=1 AND t.todayIndex != 0" ;;
+    inbox)    where+=" AND t.start=0 AND t.project IS NULL AND t.area IS NULL" ;;
+    upcoming) where+=" AND t.start=1 AND t.startDate IS NOT NULL AND t.startDate > 0" ;;
+    anytime)  where+=" AND t.start=1" ;;
+    someday)  where+=" AND t.start=2" ;;
+    logbook)  where="t.trashed=0 AND t.status=3 AND t.type=0" ;;
+    all)      ;; # just open tasks, no extra filter
+    *)
+      echo "error: unknown list: $list (use today, inbox, upcoming, anytime, someday, logbook, all)" >&2
+      exit 1
+      ;;
+  esac
+
+  if [[ -n "$project" ]]; then
+    where+=" AND t.project IN (SELECT uuid FROM TMTask WHERE type=1 AND title='$(echo "$project" | sed "s/'/''/g")')"
+  fi
+
+  if [[ -n "$tag" ]]; then
+    where+=" AND t.uuid IN (SELECT tasks FROM TMTaskTag WHERE tags IN (SELECT uuid FROM TMTag WHERE title='$(echo "$tag" | sed "s/'/''/g")'))"
+  fi
+
+  local query="
+    SELECT
+      t.uuid,
+      t.title,
+      COALESCE(p.title, ''),
+      COALESCE(a.title, ''),
+      CASE WHEN t.startDate IS NOT NULL AND t.startDate != '' THEN date('2001-01-01', '+' || t.startDate || ' days') ELSE '' END,
+      CASE WHEN t.deadline IS NOT NULL AND t.deadline != '' THEN date('2001-01-01', '+' || t.deadline || ' days') ELSE '' END,
+      COALESCE(t.notes, ''),
+      COALESCE(GROUP_CONCAT(tg.title, ','), '')
+    FROM TMTask t
+    LEFT JOIN TMTask p ON t.project = p.uuid
+    LEFT JOIN TMArea a ON COALESCE(t.area, p.area) = a.uuid
+    LEFT JOIN TMTaskTag tt ON t.uuid = tt.tasks
+    LEFT JOIN TMTag tg ON tt.tags = tg.uuid
+    WHERE $where
+    GROUP BY t.uuid
+    ORDER BY t.todayIndex, t.\`index\`
+  "
+
+  if [[ "$json" == "true" ]]; then
+    db "$query" | python3 -c "
+import sys, json
+items = []
+for line in sys.stdin:
+    parts = line.rstrip('\n').split('\t')
+    if len(parts) < 8:
+        parts += [''] * (8 - len(parts))
+    uid, title, project, area, start_date, deadline, notes, tags = parts
+    item = {'id': uid, 'title': title}
+    if project: item['project'] = project
+    if area: item['area'] = area
+    if start_date: item['startDate'] = start_date
+    if deadline: item['deadline'] = deadline
+    if notes: item['notes'] = notes
+    if tags: item['tags'] = tags.split(',')
+    items.append(item)
+print(json.dumps(items, indent=2, ensure_ascii=False))
+"
+  else
+    db "$query" | while IFS=$'\t' read -r uid title project area start_date deadline notes tags; do
+      local line="$title"
+      local meta=""
+      [[ -n "$project" ]] && meta+=" [$project]"
+      [[ -n "$tags" ]] && meta+=" #${tags//,/ #}"
+      [[ -n "$deadline" ]] && meta+=" due:$deadline"
+      [[ -n "$meta" ]] && line+="$meta"
+      echo "$line"
+    done
+  fi
+}
+
+cmd_projects() {
+  db "SELECT title FROM TMTask WHERE type=1 AND trashed=0 AND status=0 ORDER BY \`index\`"
+}
+
+cmd_areas() {
+  db "SELECT title FROM TMArea WHERE visible=1 ORDER BY \`index\`"
+}
+
+cmd_tags() {
+  db "SELECT title FROM TMTag ORDER BY \`index\`"
+}
+
+# --- write commands ---
+
+cmd_add() {
+  if [[ $# -lt 1 ]]; then
+    echo "error: title is required" >&2
+    echo "usage: things add \"title\" [options]" >&2
+    exit 1
+  fi
+
+  local title="$1"
+  shift
+
+  local notes="" when="today" deadline="" tags="" list="" heading=""
+  local checklist="" reveal="false" quick_entry="false"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -n|--notes)     notes="$2"; shift 2 ;;
+      -w|--when)      when="$2"; shift 2 ;;
+      -d|--deadline)  deadline="$2"; shift 2 ;;
+      -t|--tags)      tags="$2"; shift 2 ;;
+      -l|--list)      list="$2"; shift 2 ;;
+      -H|--heading)   heading="$2"; shift 2 ;;
+      -c|--checklist) checklist="$2"; shift 2 ;;
+      -r|--reveal)    reveal="true"; shift ;;
+      -q|--quick-entry) quick_entry="true"; shift ;;
+      *)
+        echo "error: unknown option: $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  local url="things:///add?title=$(urlencode "$title")"
+
+  [[ -n "$notes" ]]     && url+="&notes=$(urlencode "$notes")"
+  [[ -n "$when" ]]      && url+="&when=$(urlencode "$when")"
+  [[ -n "$deadline" ]]  && url+="&deadline=$(urlencode "$deadline")"
+  [[ -n "$tags" ]]      && url+="&tags=$(urlencode "$tags")"
+  [[ -n "$list" ]]      && url+="&list=$(urlencode "$list")"
+  [[ -n "$heading" ]]   && url+="&heading=$(urlencode "$heading")"
+  [[ -n "$checklist" ]] && url+="&checklist-items=$(urlencode "$checklist")"
+
+  [[ "$reveal" == "true" ]]      && url+="&reveal=true"
+  [[ "$quick_entry" == "true" ]] && url+="&show-quick-entry=true"
+
+  open "$url"
+  echo "added: $title"
+}
+
+cmd_quick() {
+  open "things:///add?show-quick-entry=true"
+}
+
+cmd_show() {
+  local target="${1:-today}"
+  case "$target" in
+    today|inbox|upcoming|anytime|someday|logbook)
+      open "things:///show?id=$target"
+      ;;
+    *)
+      open "things:///show?query=$(urlencode "$target")"
+      ;;
+  esac
+}
+
+# --- main ---
+
+if [[ $# -lt 1 ]]; then
+  usage
+  exit 0
+fi
+
+command="$1"
+shift
+
+case "$command" in
+  add)      cmd_add "$@" ;;
+  ls|list)  cmd_ls "$@" ;;
+  projects) cmd_projects ;;
+  areas)    cmd_areas ;;
+  tags)     cmd_tags ;;
+  quick)    cmd_quick ;;
+  show)     cmd_show "$@" ;;
+  -h|--help|help) usage ;;
+  *)
+    # shortcut: if first arg isn't a command, treat it as a title
+    cmd_add "$command" "$@"
+    ;;
+esac
