@@ -41,6 +41,8 @@ add options:
   -q, --quick-entry        show in quick entry dialog instead of adding directly
 
 ls options:
+  -L, --limit N            max items to show (default: 5, 0 for unlimited)
+  -a, --all                show all items (no limit)
   -p, --project NAME       filter by project
   -t, --tag NAME           filter by tag
   -j, --json               output as json
@@ -58,7 +60,7 @@ EOF
 # --- read commands ---
 
 cmd_ls() {
-  local list="today" project="" tag="" json="false"
+  local list="today" project="" tag="" json="false" limit="5"
 
   # first positional arg is the list name if it doesn't start with -
   if [[ $# -gt 0 && ! "$1" =~ ^- ]]; then
@@ -71,6 +73,8 @@ cmd_ls() {
       -p|--project) project="$2"; shift 2 ;;
       -t|--tag)     tag="$2"; shift 2 ;;
       -j|--json)    json="true"; shift ;;
+      -L|--limit)   limit="$2"; shift 2 ;;
+      -a|--all)     limit="0"; shift ;;
       *)
         echo "error: unknown option: $1" >&2
         exit 1
@@ -81,7 +85,7 @@ cmd_ls() {
   local where="t.trashed=0 AND t.status=0 AND t.type=0"
 
   case "$list" in
-    today)    where+=" AND t.start=1 AND t.todayIndex != 0" ;;
+    today)    where+=" AND t.start=1 AND t.todayIndex > 0" ;;
     inbox)    where+=" AND t.start=0 AND t.project IS NULL AND t.area IS NULL" ;;
     upcoming) where+=" AND t.start=1 AND t.startDate IS NOT NULL AND t.startDate > 0" ;;
     anytime)  where+=" AND t.start=1" ;;
@@ -110,7 +114,7 @@ cmd_ls() {
       COALESCE(a.title, ''),
       CASE WHEN t.startDate IS NOT NULL AND t.startDate != '' THEN date('2001-01-01', '+' || t.startDate || ' days') ELSE '' END,
       CASE WHEN t.deadline IS NOT NULL AND t.deadline != '' THEN date('2001-01-01', '+' || t.deadline || ' days') ELSE '' END,
-      COALESCE(t.notes, ''),
+      REPLACE(COALESCE(t.notes, ''), char(10), ' '),
       COALESCE(GROUP_CONCAT(tg.title, ','), '')
     FROM TMTask t
     LEFT JOIN TMTask p ON t.project = p.uuid
@@ -121,6 +125,8 @@ cmd_ls() {
     GROUP BY t.uuid
     ORDER BY t.todayIndex, t.\`index\`
   "
+
+  [[ "$limit" -gt 0 ]] 2>/dev/null && query+=" LIMIT $limit"
 
   if [[ "$json" == "true" ]]; then
     db "$query" | python3 -c "
@@ -142,15 +148,14 @@ for line in sys.stdin:
 print(json.dumps(items, indent=2, ensure_ascii=False))
 "
   else
-    db "$query" | while IFS=$'\t' read -r uid title project area start_date deadline notes tags; do
-      local line="$title"
-      local meta=""
-      [[ -n "$project" ]] && meta+=" [$project]"
-      [[ -n "$tags" ]] && meta+=" #${tags//,/ #}"
-      [[ -n "$deadline" ]] && meta+=" due:$deadline"
-      [[ -n "$meta" ]] && line+="$meta"
-      echo "$line"
-    done
+    db "$query" | awk -F'\t' '{
+      title = $2; project = $3; tags = $8; deadline = $6
+      meta = ""
+      if (project != "") meta = meta " [" project "]"
+      if (tags != "") { gsub(/,/, " #", tags); meta = meta " #" tags }
+      if (deadline != "") meta = meta " due:" deadline
+      print title meta
+    }'
   fi
 }
 
@@ -235,7 +240,7 @@ cmd_show() {
 # --- main ---
 
 if [[ $# -lt 1 ]]; then
-  usage
+  cmd_ls -L 10
   exit 0
 fi
 
