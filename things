@@ -83,9 +83,15 @@ cmd_ls() {
   done
 
   local where="t.trashed=0 AND t.status=0 AND t.type=0"
+  local order="t.todayIndex, t.\`index\`"
 
   case "$list" in
-    today)    where+=" AND t.start=1 AND t.todayIndex > 0 AND t.todayIndexReferenceDate IS NOT NULL" ;;
+    today)
+      local today_val
+      today_val=$(python3 -c "from datetime import date; d=date.today(); print((d.year << 16) | (d.month << 12) | ((d.day - 1) << 7))")
+      where+=" AND t.todayIndexReferenceDate IS NOT NULL AND t.todayIndexReferenceDate <= $today_val"
+      order="t.todayIndexReferenceDate DESC, t.todayIndex"
+      ;;
     inbox)    where+=" AND t.start=0 AND t.project IS NULL AND t.area IS NULL" ;;
     upcoming) where+=" AND t.start=1 AND t.startDate IS NOT NULL AND t.startDate > 0" ;;
     anytime)  where+=" AND t.start=1" ;;
@@ -123,7 +129,7 @@ cmd_ls() {
     LEFT JOIN TMTag tg ON tt.tags = tg.uuid
     WHERE $where
     GROUP BY t.uuid
-    ORDER BY t.todayIndex, t.\`index\`
+    ORDER BY $order
   "
 
   [[ "$limit" -gt 0 ]] 2>/dev/null && query+=" LIMIT $limit"
