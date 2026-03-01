@@ -14,9 +14,13 @@ Requires Python 3 (for URL encoding), sqlite3, and macOS. Make sure the Things U
 ## Usage
 
 ```bash
-# list today's tasks
+# list today's tasks (default, shows 10)
+things
+
+# list with explicit command
 things ls
 things ls -j | jq '.[].title'      # json output, pipe to anything
+things ls -a                        # show all, no limit
 
 # list other views
 things ls inbox
@@ -33,7 +37,7 @@ things projects
 things areas
 things tags
 
-# add a todo (defaults to today)
+# add a todo (defaults to today, appears at top of list)
 things add "buy milk"
 things "buy milk"                    # shortcut
 
@@ -69,6 +73,14 @@ things show today
 
 | Flag | Description |
 |---|---|
+| `-L, --limit` | max items to show (default 5, 0 for unlimited) |
+| `-a, --all` | show all items (no limit) |
 | `-p, --project` | filter by project name |
 | `-t, --tag` | filter by tag name |
 | `-j, --json` | output as JSON (pipe to jq, etc.) |
+
+## How it reads from Things
+
+Reads the Things 3 SQLite database directly (read-only). The Today list is filtered using `todayIndexReferenceDate`, a packed date field `(year << 16) | (month << 12) | ((day - 1) << 7)` that tracks when each item was added to Today. Items are sorted most-recently-added first, matching the Things UI order.
+
+Writes go through the Things URL scheme (`things:///add?...`) — no direct DB writes.
