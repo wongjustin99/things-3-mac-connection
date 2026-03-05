@@ -109,7 +109,7 @@ cmd_ls() {
   fi
 
   if [[ -n "$tag" ]]; then
-    where+=" AND t.uuid IN (SELECT tasks FROM TMTaskTag WHERE tags IN (SELECT uuid FROM TMTag WHERE title='$(echo "$tag" | sed "s/'/''/g")'))"
+    where+=" AND t.uuid IN (SELECT tasks FROM TMTaskTag WHERE tags IN (SELECT uuid FROM TMTag WHERE title LIKE '%$(echo "$tag" | sed "s/'/''/g")%'))"
   fi
 
   local query="
