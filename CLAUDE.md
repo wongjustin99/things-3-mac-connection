@@ -28,7 +28,7 @@ Things uses two date formats:
 
 ### Today list filtering
 
-the today list is filtered by `todayIndexReferenceDate IS NOT NULL AND todayIndexReferenceDate <= today_val` where `today_val` is the packed date for the current day. this matches the Things UI sort order — most recently added items first, then by `todayIndex` within the same day.
+the today list is filtered by `todayIndexReferenceDate IS NOT NULL AND todayIndexReferenceDate <= today_val` where `today_val` is the packed date for the current day. sort order is `todayIndex ASC` — this is a global position value that Things updates when you drag items around.
 
 ### Other list filters
 

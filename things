@@ -90,7 +90,7 @@ cmd_ls() {
       local today_val
       today_val=$(python3 -c "from datetime import date; d=date.today(); print((d.year << 16) | (d.month << 12) | ((d.day - 1) << 7))")
       where+=" AND t.todayIndexReferenceDate IS NOT NULL AND t.todayIndexReferenceDate <= $today_val"
-      order="t.todayIndexReferenceDate DESC, t.todayIndex"
+      order="t.todayIndex"
       ;;
     inbox)    where+=" AND t.start=0 AND t.project IS NULL AND t.area IS NULL" ;;
     upcoming) where+=" AND t.start=1 AND t.startDate IS NOT NULL AND t.startDate > 0" ;;
