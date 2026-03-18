@@ -23,12 +23,12 @@ Single bash script: `things` — symlinked to `/usr/local/bin/things`.
 
 Things uses two date formats:
 - **`deadline`**: stored as packed integers, not simple day offsets. do not use `date('2001-01-01', ...)` — it won't decode correctly.
-- **`todayIndexReferenceDate`**: packed as `(year << 16) | (month << 12) | ((day - 1) << 7)`. encodes the date the item was added to the Today list.
-- to compute today's value in python: `(year << 16) | (month << 12) | ((day - 1) << 7)`
+- **`todayIndexReferenceDate`**: packed as `(year << 16) | (month << 12) | (day << 7)`. encodes the date the item was added to the Today list.
+- to compute today's value in python: `(year << 16) | (month << 12) | (day << 7)`
 
 ### Today list filtering
 
-the today list is filtered by `todayIndexReferenceDate IS NOT NULL AND todayIndexReferenceDate <= today_val` where `today_val` is the packed date for the current day. sort order is `todayIndex ASC` — this is a global position value that Things updates when you drag items around.
+the today list is filtered by `start=1 AND todayIndexReferenceDate IS NOT NULL AND todayIndexReferenceDate <= today_val` where `today_val` is the packed date for the current day. sort order is `todayIndexReferenceDate DESC, todayIndex ASC` — items added more recently to Today appear at the top, with todayIndex controlling order within each day group.
 
 ### Other list filters
 
